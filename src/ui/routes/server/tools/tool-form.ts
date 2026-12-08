@@ -6,6 +6,7 @@ import {
   type Tool,
   type ToolAnnotations,
   toolNameSchema,
+  type ToolResponse,
   type UpdateToolRequest,
 } from '@/shared/api';
 
@@ -22,15 +23,28 @@ export type ToolFormState = {
   description: string;
   /** Input schema as JSON text. */
   inputSchema: string;
-  /** Response template as JSON text. */
-  responseTemplate: string;
+  /** Which kind of response the tool has. */
+  responseType: ResponseType;
+  /**
+   * Text of each kind of response: JSON for `static` and `template`,
+   * JavaScript for `function`. Switching kinds keeps what was typed in each.
+   */
+  responses: Record<ResponseType, string>;
   /** Behavior hints. */
   annotations: Required<ToolAnnotations>;
 };
 
+/** The kinds of tool response. */
+export type ResponseType = ToolResponse['type'];
+
 /** Field-level errors of the form, keyed by field. */
 export type ToolFormErrors = Partial<
-  Record<keyof ToolFormState | 'form', string>
+  Record<
+    | Exclude<keyof ToolFormState, 'responseType' | 'responses'>
+    | 'response'
+    | 'form',
+    string
+  >
 >;
 
 /** Why a JSON field is invalid. */
@@ -58,6 +72,32 @@ export type ParsedToolForm =
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
+/** What each kind of response starts with when the tool has another kind. */
+export const RESPONSE_STARTERS: Record<ResponseType, string> = {
+  static: json({ content: [{ type: 'text', text: 'Hello from MCP Decoy' }] }),
+  function: [
+    'async ({ args, signal }) => {',
+    '  return {',
+    "    content: [{ type: 'text', text: JSON.stringify(args) }],",
+    '  };',
+    '}',
+  ].join('\n'),
+  template: json({
+    content: [{ type: 'text', text: { $json: { $eval: 'args' } } }],
+  }),
+};
+
+const textOf = (response: ToolResponse): string => {
+  switch (response.type) {
+    case 'static':
+      return json(response.result);
+    case 'function':
+      return response.source;
+    case 'template':
+      return json(response.template);
+  }
+};
+
 /**
  * Builds the editor state of a saved tool.
  *
@@ -69,7 +109,11 @@ export function toFormState(tool: Tool): ToolFormState {
     title: tool.title ?? '',
     description: tool.description,
     inputSchema: json(tool.inputSchema),
-    responseTemplate: json(tool.responseTemplate),
+    responseType: tool.response.type,
+    responses: {
+      ...RESPONSE_STARTERS,
+      [tool.response.type]: textOf(tool.response),
+    },
     annotations: {
       readOnlyHint: tool.annotations.readOnlyHint ?? false,
       destructiveHint: tool.annotations.destructiveHint ?? false,
@@ -92,7 +136,9 @@ export function isToolFormDirty(state: ToolFormState, tool: Tool): boolean {
     state.title !== saved.title ||
     state.description !== saved.description ||
     state.inputSchema !== saved.inputSchema ||
-    state.responseTemplate !== saved.responseTemplate ||
+    state.responseType !== saved.responseType ||
+    state.responses[state.responseType] !==
+      saved.responses[saved.responseType] ||
     state.annotations.readOnlyHint !== saved.annotations.readOnlyHint ||
     state.annotations.destructiveHint !== saved.annotations.destructiveHint ||
     state.annotations.idempotentHint !== saved.annotations.idempotentHint ||
@@ -101,7 +147,10 @@ export function isToolFormDirty(state: ToolFormState, tool: Tool): boolean {
 }
 
 /**
- * Validates the form on the client: the name, and both JSON fields.
+ * Validates the form on the client: the name, the input schema and the JSON
+ * of a static or template response. The server checks the rest on save, such
+ * as a static result that isn't a `CallToolResult` or a function that doesn't
+ * compile.
  *
  * @param state - The editor state.
  */
@@ -118,13 +167,15 @@ export function parseToolForm(state: ToolFormState): ParsedToolForm {
     errors.inputSchema = inputSchema.error.message;
   }
 
-  const template = parseJSON(state.responseTemplate);
-  const templateIssue = checkResponseTemplate(state.responseTemplate);
-  if (templateIssue !== undefined) {
-    errors.responseTemplate = templateIssue.message;
+  const response = parseResponse(
+    state.responseType,
+    state.responses[state.responseType],
+  );
+  if (!response.ok) {
+    errors.response = response.error.message;
   }
 
-  if (Object.keys(errors).length > 0 || !inputSchema.ok || !template.ok) {
+  if (Object.keys(errors).length > 0 || !inputSchema.ok || !response.ok) {
     return { ok: false, errors };
   }
 
@@ -144,7 +195,7 @@ export function parseToolForm(state: ToolFormState): ParsedToolForm {
       title: state.title.trim() === '' ? null : state.title,
       description: state.description,
       inputSchema: inputSchema.value,
-      responseTemplate: template.value,
+      response: response.value,
       annotations,
     },
   };
@@ -163,17 +214,21 @@ export function checkInputSchema(text: string): FieldIssue | undefined {
 }
 
 /**
- * Checks the response template text: it must be JSON, and json-e must not
- * find structural errors in it, see `checkTemplateStructure`.
+ * Checks the response text. A static result must be JSON; a template must be
+ * JSON in which json-e finds no structural error, see
+ * `checkTemplateStructure`. A function isn't checked here: the editor shows
+ * its syntax errors, and the server compiles it on save.
  *
- * @param text - The response template field.
+ * @param type - The kind of response.
+ * @param text - The response field.
  * @returns The error to show, or `undefined` when the text is valid.
  */
-export function checkResponseTemplate(text: string): FieldIssue | undefined {
-  const parsed = parseJSON(text);
-  return parsed.ok
-    ? checkTemplateStructure(parsed.value)
-    : { message: parsed.error };
+export function checkResponse(
+  type: ResponseType,
+  text: string,
+): FieldIssue | undefined {
+  const parsed = parseResponse(type, text);
+  return parsed.ok ? undefined : parsed.error;
 }
 
 /**
@@ -185,12 +240,12 @@ export function toFormErrors(
   fieldErrors: Partial<Record<string, string>>,
 ): ToolFormErrors {
   const errors: ToolFormErrors = {};
-  const fields: Array<keyof ToolFormState> = [
+  const fields: Array<keyof ToolFormErrors> = [
     'name',
     'title',
     'description',
     'inputSchema',
-    'responseTemplate',
+    'response',
     'annotations',
   ];
   for (const [path, message] of Object.entries(fieldErrors)) {
@@ -205,6 +260,32 @@ export function toFormErrors(
 type JSONParseResult =
   | { ok: true; value: unknown }
   | { ok: false; error: string };
+
+type ResponseParseResult =
+  | { ok: true; value: ToolResponse }
+  | { ok: false; error: FieldIssue };
+
+const parseResponse = (
+  type: ResponseType,
+  text: string,
+): ResponseParseResult => {
+  if (type === 'function') {
+    return text.trim() === ''
+      ? { ok: false, error: { message: 'Write a function' } }
+      : { ok: true, value: { type, source: text } };
+  }
+  const parsed = parseJSON(text);
+  if (!parsed.ok) {
+    return { ok: false, error: { message: parsed.error } };
+  }
+  if (type === 'static') {
+    return { ok: true, value: { type, result: parsed.value } };
+  }
+  const issue = checkTemplateStructure(parsed.value);
+  return issue === undefined
+    ? { ok: true, value: { type, template: parsed.value } }
+    : { ok: false, error: issue };
+};
 
 type InputSchemaParseResult =
   | { ok: true; value: InputSchema }

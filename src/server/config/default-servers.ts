@@ -24,8 +24,13 @@ export function createDefaultServers(now: Date): ServerConfig[] {
             required: ['message'],
           },
           annotations: { readOnlyHint: true },
-          responseTemplate: {
-            content: [{ type: 'text', text: '${args.message}' }],
+          response: {
+            type: 'function',
+            source: [
+              '({ args }) => ({',
+              "  content: [{ type: 'text', text: args.message }],",
+              '})',
+            ].join('\n'),
           },
           published: true,
           updatedAt: timestamp,

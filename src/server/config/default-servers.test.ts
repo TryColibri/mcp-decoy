@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { renderTemplate } from '@/server/templates';
+import { respond } from '@/server/responses';
 import { serverConfigSchema } from '@/shared/api';
 
 import { createDefaultServers } from './default-servers';
@@ -26,14 +26,14 @@ describe('createDefaultServers', () => {
     ]);
   });
 
-  it('renders the message argument as text', () => {
+  it('returns the message argument as text', async () => {
     const [tool] = createDefaultServers(now)[0].tools;
 
-    expect(
-      renderTemplate(tool.responseTemplate, { args: { message: 'hi' } }),
-    ).toEqual({
-      ok: true,
-      result: { content: [{ type: 'text', text: 'hi' }] },
-    });
+    await expect(
+      respond(tool.response, {
+        args: { message: 'hi' },
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ content: [{ type: 'text', text: 'hi' }] });
   });
 });

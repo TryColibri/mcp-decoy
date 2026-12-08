@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_RESPONSE_TEMPLATE, renderTemplate } from './render';
+import { renderTemplate } from './template';
 
 describe('renderTemplate', () => {
   it('interpolates arguments in strings', () => {
@@ -11,31 +11,19 @@ describe('renderTemplate', () => {
 
     expect(result).toEqual({
       ok: true,
-      result: { content: [{ type: 'text', text: 'Forecast for Paris' }] },
-    });
-  });
-
-  it('echoes arguments as JSON with the default template', () => {
-    expect(
-      renderTemplate(DEFAULT_RESPONSE_TEMPLATE, { args: { a: 1 } }),
-    ).toEqual({
-      ok: true,
-      result: { content: [{ type: 'text', text: '{"a":1}' }] },
+      output: { content: [{ type: 'text', text: 'Forecast for Paris' }] },
     });
   });
 
   it('inserts structures with $eval', () => {
     const result = renderTemplate(
-      {
-        content: [{ type: 'text', text: 'ok' }],
-        structuredContent: { $eval: 'args' },
-      },
+      { structuredContent: { $eval: 'args' } },
       { args: { days: [1, 2] } },
     );
 
-    expect(result).toMatchObject({
+    expect(result).toEqual({
       ok: true,
-      result: { structuredContent: { days: [1, 2] } },
+      output: { structuredContent: { days: [1, 2] } },
     });
   });
 
@@ -47,7 +35,7 @@ describe('renderTemplate', () => {
 
     expect(result).toEqual({
       ok: true,
-      result: { content: [{ type: 'text', text: 'costs ${price}' }] },
+      output: { content: [{ type: 'text', text: 'costs ${price}' }] },
     });
   });
 
@@ -77,21 +65,7 @@ describe('renderTemplate', () => {
     });
   });
 
-  it('rejects output that is not a CallToolResult', () => {
-    const result = renderTemplate({ content: 'nope' }, { args: {} });
-
-    expect(result).toMatchObject({
-      ok: false,
-      errors: [
-        {
-          path: 'content',
-          message: expect.stringContaining('not a valid CallToolResult'),
-        },
-      ],
-    });
-  });
-
-  it('rejects scalar templates', () => {
-    expect(renderTemplate(42, { args: {} })).toMatchObject({ ok: false });
+  it('renders scalars to themselves', () => {
+    expect(renderTemplate(42, { args: {} })).toEqual({ ok: true, output: 42 });
   });
 });

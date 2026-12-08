@@ -1,5 +1,7 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Checkbox } from '@base-ui/react/checkbox';
+import { Radio } from '@base-ui/react/radio';
+import { RadioGroup } from '@base-ui/react/radio-group';
 import { Tooltip } from '@base-ui/react/tooltip';
 import {
   CheckIcon,
@@ -18,7 +20,11 @@ import {
 } from '@/shared/api';
 import { ApiError, client, unwrap, unwrapEmpty } from '@/ui/api';
 import { Button, buttonClasses } from '@/ui/components/button';
-import { CodeEditor, type CodeEditorIssue } from '@/ui/components/code-editor';
+import {
+  CodeEditor,
+  type CodeEditorIssue,
+  type CodeEditorMode,
+} from '@/ui/components/code-editor';
 import { tw } from '@/ui/tw';
 
 import {
@@ -27,6 +33,7 @@ import {
   toFormErrors,
   toFormState,
   type FieldIssue,
+  type ResponseType,
   type ToolFormErrors,
   type ToolFormState,
 } from './tool-form';
@@ -55,7 +62,20 @@ const prose = tw`box-border w-full resize-y rounded-lg border bg-paper-50 px-3.5
 const code = tw`box-border min-h-0 w-full flex-1 rounded-lg border`;
 /** Lets two fields side by side share their label row, so the inputs line up. */
 const aligned = tw`@4xl:row-span-2 @4xl:grid @4xl:grid-rows-subgrid`;
+const responseOption = tw`flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[13px] font-medium text-ink-600 hover:text-ink-900 data-checked:bg-paper-100 data-checked:text-ink-900 dark:text-ink-300 dark:hover:text-ink-100 dark:data-checked:bg-paper-800 dark:data-checked:text-ink-100`;
 const control = tw`box-border min-h-10 rounded-lg border bg-white px-3 text-sm font-medium text-ink-900 dark:bg-paper-900 dark:text-ink-100`;
+
+const RESPONSE_TYPES: Record<
+  ResponseType,
+  { label: string; mode: CodeEditorMode }
+> = {
+  static: { label: 'Static', mode: 'call-tool-result' },
+  function: { label: 'Function', mode: 'javascript' },
+  template: { label: 'json-e template', mode: 'json-e' },
+};
+
+/** Order of the response type options. */
+const RESPONSE_TYPE_ORDER: ResponseType[] = ['static', 'function', 'template'];
 
 const ANNOTATIONS: Array<{ key: keyof ToolAnnotations; tip: string }> = [
   {
@@ -88,22 +108,23 @@ export function ToolEditor({
   const [busy, setBusy] = useState(false);
   const dirty = isToolFormDirty(form, tool);
   const { blocker, allowLeave, blockLeave } = useUnsavedChangesGuard(dirty);
+  const response = form.responses[form.responseType];
   const validation = useToolValidation({
     inputSchema: form.inputSchema,
-    responseTemplate: form.responseTemplate,
+    responseType: form.responseType,
+    response,
   });
   const inputSchemaError =
     errors.inputSchema ?? validation.inputSchemaIssue?.message;
-  const responseTemplateError =
-    errors.responseTemplate ?? validation.responseTemplateIssue?.message;
+  const responseError = errors.response ?? validation.responseIssue?.message;
   // A save error from the form or the API is about the whole field.
   const inputSchemaIssue =
     errors.inputSchema === undefined
       ? locatedIssue(validation.inputSchemaIssue)
       : undefined;
-  const responseTemplateIssue =
-    errors.responseTemplate === undefined
-      ? locatedIssue(validation.responseTemplateIssue)
+  const responseIssue =
+    errors.response === undefined
+      ? locatedIssue(validation.responseIssue)
       : undefined;
   const ids = {
     name: useId(),
@@ -111,20 +132,37 @@ export function ToolEditor({
     description: useId(),
     schema: useId(),
     schemaHint: useId(),
-    template: useId(),
-    templateHint: useId(),
+    response: useId(),
+    responseHint: useId(),
   };
 
-  const update = <K extends keyof ToolFormState>(
+  const update = <K extends keyof ToolFormErrors & keyof ToolFormState>(
     key: K,
     value: ToolFormState[K],
   ) => {
     setForm((previous) => ({ ...previous, [key]: value }));
+    clearError(key);
+  };
+
+  const clearError = (key: keyof ToolFormErrors) => {
     setErrors((previous) => ({
       ...previous,
       [key]: undefined,
       form: undefined,
     }));
+  };
+
+  const updateResponse = (text: string) => {
+    setForm((previous) => ({
+      ...previous,
+      responses: { ...previous.responses, [previous.responseType]: text },
+    }));
+    clearError('response');
+  };
+
+  const switchResponseType = (responseType: ResponseType) => {
+    setForm((previous) => ({ ...previous, responseType }));
+    clearError('response');
   };
 
   const save = async (published: boolean) => {
@@ -307,24 +345,38 @@ export function ToolEditor({
             </Field>
 
             <Field
-              id={ids.template}
+              id={ids.response}
               className={aligned}
-              label="Response template"
-              hint={<TemplateHint />}
-              hintId={ids.templateHint}
-              error={responseTemplateError}
+              label="Response"
+              hint={<ResponseHint type={form.responseType} />}
+              hintId={ids.responseHint}
+              error={responseError}
             >
+              <RadioGroup
+                aria-label="Response type"
+                value={form.responseType}
+                onValueChange={switchResponseType}
+                className="inline-flex gap-0.5 self-start rounded-lg border border-paper-200 p-0.5 dark:border-paper-800"
+              >
+                {RESPONSE_TYPE_ORDER.map((type) => (
+                  <Radio.Root
+                    key={type}
+                    value={type}
+                    className={responseOption}
+                  >
+                    {RESPONSE_TYPES[type].label}
+                  </Radio.Root>
+                ))}
+              </RadioGroup>
               <CodeEditor
-                mode="json-e"
-                className={twMerge(code, borderOf(responseTemplateError))}
-                value={form.responseTemplate}
-                onChange={(value) => {
-                  update('responseTemplate', value);
-                }}
-                issue={responseTemplateIssue}
-                aria-label="Response template"
-                aria-describedby={ids.templateHint}
-                aria-invalid={responseTemplateError !== undefined}
+                mode={RESPONSE_TYPES[form.responseType].mode}
+                className={twMerge(code, borderOf(responseError))}
+                value={response}
+                onChange={updateResponse}
+                issue={responseIssue}
+                aria-label="Response"
+                aria-describedby={ids.responseHint}
+                aria-invalid={responseError !== undefined}
               />
             </Field>
           </div>
@@ -422,22 +474,42 @@ function Field({
   );
 }
 
-function TemplateHint() {
-  return (
-    <>
-      A{' '}
-      <a href="https://json-e.js.org/" target="_blank" rel="noreferrer">
-        json-e
-      </a>{' '}
-      template rendering to a <span className="font-mono">CallToolResult</span>.{' '}
-      <span className="font-mono">{'${args.city}'}</span> interpolates an
-      argument; <span className="font-mono">{'{ "$eval": "args" }'}</span>{' '}
-      inserts a structure. Keys starting with{' '}
-      <span className="font-mono">$</span> are operators; write{' '}
-      <span className="font-mono">$$</span> for a literal{' '}
-      <span className="font-mono">$</span>.
-    </>
-  );
+type ResponseHintProps = {
+  type: ResponseType;
+};
+
+function ResponseHint({ type }: ResponseHintProps) {
+  const result = <span className="font-mono">CallToolResult</span>;
+  switch (type) {
+    case 'static':
+      return <>A {result} as JSON, returned as is on every call.</>;
+    case 'function':
+      return (
+        <>
+          A JavaScript function called with{' '}
+          <span className="font-mono">{'{ args, signal }'}</span> on every call.
+          It returns a {result}, or a promise of one. Throw an error with a
+          numeric <span className="font-mono">code</span> to answer a JSON-RPC
+          error.
+        </>
+      );
+    case 'template':
+      return (
+        <>
+          A{' '}
+          <a href="https://json-e.js.org/" target="_blank" rel="noreferrer">
+            json-e
+          </a>{' '}
+          template rendering to a {result}.{' '}
+          <span className="font-mono">{'${args.city}'}</span> interpolates an
+          argument; <span className="font-mono">{'{ "$eval": "args" }'}</span>{' '}
+          inserts a structure. Keys starting with{' '}
+          <span className="font-mono">$</span> are operators; write{' '}
+          <span className="font-mono">$$</span> for a literal{' '}
+          <span className="font-mono">$</span>.
+        </>
+      );
+  }
 }
 
 type AnnotationCheckboxProps = {

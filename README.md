@@ -204,8 +204,8 @@ the following fields:
   `"type": "object"`. MCP Decoy doesn't validate call arguments against it.
 - **Annotations**: the `readOnlyHint`, `destructiveHint`, `idempotentHint`, and
   `openWorldHint` checkboxes. Clients receive them in `tools/list`.
-- **Response template**: what the tool returns. See
-  [Write a response template](#write-a-response-template).
+- **Response**: what the tool returns, as a static result, a JavaScript
+  function, or a json-e template. See [Write a response](#write-a-response).
 
 A tool is either a draft or published, and clients see only published tools. A
 new tool starts as a draft. **Save draft** keeps a tool hidden while you work on
@@ -222,18 +222,101 @@ in the following cases:
 Changes to a draft don't send a notification. Use these notifications to test
 whether your client refreshes its tool list.
 
-## Write a response template
+## Write a response
 
-A response template defines the result of a tool call. MCP Decoy renders the
-template with [json-e](https://json-e.js.org/) on every `tools/call`, and the
-output must be a valid MCP `CallToolResult`.
+A response defines the result of a tool call, a valid MCP `CallToolResult`. Pick
+its type above the editor:
+
+- **Static**: a `CallToolResult` as JSON, returned as is on every call.
+- **Function**: a JavaScript function that MCP Decoy calls on every call. Use it
+  when the result depends on the arguments, or to change how the server behaves:
+  answer slowly, fail on purpose, or answer differently over time.
+- **json-e template**: a [json-e](https://json-e.js.org/) template, rendered on
+  every call.
+
+New tools start with a function that returns the arguments as JSON text.
+
+The examples in this section assume an input schema with a string property named
+`city`.
+
+### Static result
+
+The following result is the same for every call:
+
+```json
+{
+  "content": [
+    { "type": "text", "text": "Forecast for Paris: 14°C, light rain" }
+  ]
+}
+```
+
+MCP Decoy checks that the result is a valid `CallToolResult` when you save it.
+
+### Function
+
+A function receives an object with two properties, and returns a
+`CallToolResult` or a promise of one:
+
+- `args`: the `arguments` object of the call.
+- `signal`: an `AbortSignal` that aborts when the client cancels the request or
+  the connection closes.
+
+The following function returns a sentence that includes an argument:
+
+```js
+({ args }) => ({
+  content: [{ type: 'text', text: `Forecast for ${args.city}: 14°C` }],
+});
+```
+
+The following function answers like a slow server, and returns a tool error when
+`city` is `Atlantis`:
+
+```js
+async ({ args }) => {
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  if (args.city === 'Atlantis') {
+    return {
+      content: [{ type: 'text', text: `City not found: ${args.city}` }],
+      isError: true,
+    };
+  }
+  return {
+    content: [{ type: 'text', text: `Forecast for ${args.city}: 14°C` }],
+  };
+};
+```
+
+To answer with a JSON-RPC error instead of a result, throw an error that has a
+numeric `code`. Its `message`, and its `data` if it has one, go into the error:
+
+```js
+() => {
+  throw Object.assign(new Error('Rate limit exceeded'), { code: -32000 });
+};
+```
+
+The following rules apply:
+
+- The source is one function expression, such as `({ args }) => …` or
+  `async function ({ args }) { … }`. It isn't a module: it can't use `import` or
+  `require`.
+- The function runs in the MCP Decoy process, without a sandbox, so it can use
+  Node.js globals such as `setTimeout`, `fetch`, and `globalThis`. To keep state
+  between calls, for example to fail every other call, store it on `globalThis`.
+- MCP Decoy compiles the function when you save it, and reports a syntax error
+  with its line.
+- If the function throws an error without a numeric `code`, or returns something
+  that isn't a valid `CallToolResult`, the tool call returns `isError: true` and
+  a text message. The message starts with `MCP Decoy:` and continues with the
+  error and the line it comes from.
+
+### json-e template
 
 A template is JSON. Strings can interpolate values with `${...}`. The only
 variable that MCP Decoy provides is `args`, the `arguments` object of the call.
 json-e also provides built-in functions and the `now` variable.
-
-The following examples assume an input schema with a string property named
-`city`.
 
 The following template returns a sentence that includes an argument:
 

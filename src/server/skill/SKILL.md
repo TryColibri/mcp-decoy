@@ -39,13 +39,24 @@ curl -X POST $API/servers -H 'Content-Type: application/json' -d '{"name":"debug
 curl -X POST $API/servers/debug/tools -H 'Content-Type: application/json' -d '{
   "name":"get_forecast","published":true,
   "inputSchema":{"type":"object","properties":{"city":{"type":"string"}}},
-  "responseTemplate":{"content":[{"type":"text","text":"Forecast for ${args.city}"}],
-                      "isError":{"$eval":"args.city == '"'"'Atlantis'"'"'"}}}'
+  "response":{"type":"function","source":"async ({ args }) => ({ content: [{ type: \"text\", text: \"Forecast for \" + args.city }], isError: args.city === \"Atlantis\" })"}}'
 ```
 
-`responseTemplate` is a [json-e](https://json-e.js.org/) template rendered on
-each call, with `args` as the only variable. The result must be a valid
-`CallToolResult`.
+`response` is one of the following. Each must produce a valid `CallToolResult`.
+
+- `{"type":"static","result":{…}}`: the result, returned as is on each call.
+- `{"type":"function","source":"…"}`: a JavaScript function expression, called
+  on each call with `{ args, signal }`. It returns a result or a promise of one,
+  so awaiting a timer simulates a slow server. Throwing an error with a numeric
+  `code`, such as `Object.assign(new Error('Busy'), { code: -32000 })`, answers
+  a JSON-RPC error. It runs in Decoy's Node.js process: no `import`, and
+  `globalThis` keeps state between calls.
+- `{"type":"template","template":{…}}`: a [json-e](https://json-e.js.org/)
+  template rendered on each call, with `args` as the only variable.
+
+Saving a static result that isn't a `CallToolResult`, or a function that doesn't
+compile, answers `422` with the problem in `errors[]`. New tools default to a
+function that echoes `args` as JSON text.
 
 ## What you can't guess
 
@@ -71,8 +82,9 @@ each call, with `args` as the only variable. The result must be a valid
   it to **reject legacy** clients; sessions are closed). `protocol.cache`
   (`ttlMs`, `scope`: `private` or `public`) is the cache hint on 2026-07-28
   `tools/list` and `server/discover` results.
-- A failed template becomes an `isError` result starting with `MCP Decoy:` and
-  is not a client bug.
+- A failed response (a template that doesn't render, a function that throws
+  without a numeric `code`, a result that isn't a `CallToolResult`) becomes an
+  `isError` result starting with `MCP Decoy:`. It is not a client bug.
 - Reading the log: `GET /servers/{s}/logs` lists entries, newest first. `mcp`
   entries pair a request with its reply, and `carriedBy` is the id of the `http`
   entry (headers, status) that carried it. `?q=` filters by substring.

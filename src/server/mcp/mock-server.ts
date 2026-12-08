@@ -1,12 +1,11 @@
 import {
-  type CallToolResult,
   ProtocolError,
   ProtocolErrorCode,
   Server,
   type Tool,
 } from '@modelcontextprotocol/server';
 
-import { renderTemplate } from '@/server/templates';
+import { respond } from '@/server/responses';
 import { type ServerConfig, type ToolConfig } from '@/shared/api';
 
 /** What an SDK `Server` needs to answer a mock server's requests. */
@@ -26,7 +25,7 @@ export type MockServerDeps = {
  * @param deps - Server definition and live tool lookup.
  */
 // The low-level Server is deprecated in favor of McpServer, but McpServer
-// can't serve tools that are redefined at runtime from templates.
+// can't serve tools that are redefined at runtime.
 export function createMockServer({
   config,
   listPublishedTools,
@@ -49,7 +48,7 @@ export function createMockServer({
     tools: listPublishedTools().map(toMCPTool),
   }));
 
-  server.setRequestHandler('tools/call', (request) => {
+  server.setRequestHandler('tools/call', (request, ctx) => {
     const { name, arguments: args } = request.params;
     const tool = listPublishedTools().find(
       (candidate) => candidate.name === name,
@@ -60,10 +59,10 @@ export function createMockServer({
         `Unknown tool: ${name}`,
       );
     }
-    const rendered = renderTemplate(tool.responseTemplate, {
+    return respond(tool.response, {
       args: args ?? {},
+      signal: ctx.mcpReq.signal,
     });
-    return rendered.ok ? rendered.result : templateFailure(rendered.errors);
   });
 
   return server;
@@ -77,21 +76,4 @@ const toMCPTool = (tool: ToolConfig): Tool => ({
   ...(Object.keys(tool.annotations).length === 0
     ? {}
     : { annotations: tool.annotations }),
-});
-
-const templateFailure = (
-  errors: { path: string; message: string }[],
-): CallToolResult => ({
-  content: [
-    {
-      type: 'text',
-      text: [
-        'MCP Decoy: the response template of this tool failed to render.',
-        ...errors.map(({ path, message }) =>
-          path === '' ? message : `${path}: ${message}`,
-        ),
-      ].join('\n'),
-    },
-  ],
-  isError: true,
 });

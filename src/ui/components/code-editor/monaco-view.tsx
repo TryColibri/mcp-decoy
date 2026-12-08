@@ -48,17 +48,24 @@ const OPTIONS: editor.IStandaloneEditorConstructionOptions = {
 
 let modelCount = 0;
 
-const languageOf = (mode: CodeEditorMode) =>
-  mode === 'text' ? 'plaintext' : 'json';
+/** Monaco language and file extension of each mode. */
+const LANGUAGES: Record<CodeEditorMode, { id: string; extension: string }> = {
+  'json-schema': { id: 'json', extension: 'json' },
+  'json-e': { id: 'json', extension: 'json' },
+  'call-tool-result': { id: 'json', extension: 'json' },
+  javascript: { id: 'javascript', extension: 'js' },
+  json: { id: 'json', extension: 'json' },
+  text: { id: 'plaintext', extension: 'txt' },
+};
 
 const createModel = (mode: CodeEditorMode, value: string) => {
   modelCount++;
-  const extension = mode === 'text' ? 'txt' : 'json';
+  const { id, extension } = LANGUAGES[mode];
   // The mode in the path is what the JSON schemas and the json-e completions
   // are matched against.
   const model = editor.createModel(
     value,
-    languageOf(mode),
+    id,
     Uri.parse(`inmemory://decoy/${mode}/${modelCount}.${extension}`),
   );
   // Punctuation keeps one color: the model, not the editor, owns this option.

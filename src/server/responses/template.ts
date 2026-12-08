@@ -1,7 +1,3 @@
-import {
-  type CallToolResult,
-  specTypeSchemas,
-} from '@modelcontextprotocol/server';
 import jsone from 'json-e';
 
 import { type FieldError } from '@/shared/api';
@@ -18,26 +14,21 @@ export type TemplateContext = {
 /** Outcome of rendering a response template. */
 export type RenderResult =
   | {
-      /** The template rendered to a valid `CallToolResult`. */
+      /** The template rendered. */
       ok: true;
-      /** The rendered result. */
-      result: CallToolResult;
+      /** What it rendered to; not checked to be a `CallToolResult`. */
+      output: unknown;
     }
   | {
-      /** Rendering failed, or the output isn't a valid `CallToolResult`. */
+      /** json-e failed to render the template. */
       ok: false;
-      /** Field-level problems; paths are relative to the rendered result or template. */
+      /** What went wrong; the path is the node of the template it is about. */
       errors: FieldError[];
     };
 
-/** Template for new tools: echoes the call's arguments back as JSON text. */
-export const DEFAULT_RESPONSE_TEMPLATE = {
-  content: [{ type: 'text', text: { $json: { $eval: 'args' } } }],
-};
-
 /**
- * Renders a json-e template and validates the output as a `CallToolResult`.
- * Never throws: every failure is reported in the result.
+ * Renders a json-e template. Never throws: a failure is reported in the
+ * result.
  *
  * @param template - A JSON value; keys starting with `$` are json-e operators.
  * @param context - Values the template can reference.
@@ -46,25 +37,11 @@ export function renderTemplate(
   template: unknown,
   context: TemplateContext,
 ): RenderResult {
-  let output: unknown;
   try {
-    output = render(template, context);
+    return { ok: true, output: render(template, context) };
   } catch (error) {
     return { ok: false, errors: [describeRenderError(error)] };
   }
-
-  const validation =
-    specTypeSchemas.CallToolResult['~standard'].validate(output);
-  if (validation.issues !== undefined) {
-    return {
-      ok: false,
-      errors: validation.issues.map((issue) => ({
-        path: formatPath(issue.path ?? []),
-        message: `Rendered result is not a valid CallToolResult: ${issue.message}`,
-      })),
-    };
-  }
-  return { ok: true, result: validation.value };
 }
 
 const render = (template: unknown, context: TemplateContext): unknown => {
@@ -94,12 +71,3 @@ const describeRenderError = (error: unknown): FieldError => {
     message: `${kind}: ${error.message}`,
   };
 };
-
-const formatPath = (
-  path: ReadonlyArray<PropertyKey | { key: PropertyKey }>,
-): string =>
-  path
-    .map((segment) =>
-      typeof segment === 'object' ? String(segment.key) : String(segment),
-    )
-    .join('.');

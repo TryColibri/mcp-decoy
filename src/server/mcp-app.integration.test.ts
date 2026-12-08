@@ -183,8 +183,13 @@ describe('mcpApp', () => {
           properties: { city: { type: 'string' } },
         },
         annotations: { readOnlyHint: true },
-        responseTemplate: {
-          content: [{ type: 'text', text: 'Forecast for ${args.city}: 14°C' }],
+        response: {
+          type: 'template',
+          template: {
+            content: [
+              { type: 'text', text: 'Forecast for ${args.city}: 14°C' },
+            ],
+          },
         },
         published: true,
       });
@@ -494,8 +499,9 @@ describe('mcpApp', () => {
     it('returns a tool execution error when the template fails', async () => {
       await harness.services.tools.create('weather', {
         name: 'broken',
-        responseTemplate: {
-          content: [{ type: 'text', text: '${args.city.name}' }],
+        response: {
+          type: 'template',
+          template: { content: [{ type: 'text', text: '${args.city.name}' }] },
         },
         published: true,
       });
@@ -509,7 +515,91 @@ describe('mcpApp', () => {
       });
     });
 
-    it('echoes arguments with the default template', async () => {
+    it('awaits a response function called with the arguments', async () => {
+      await harness.services.tools.create('weather', {
+        name: 'slow',
+        response: {
+          type: 'function',
+          source: `async ({ args, signal }) => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            return {
+              content: [{ type: 'text', text: \`\${args.city} \${signal.aborted}\` }],
+            };
+          }`,
+        },
+        published: true,
+      });
+      const { client } = await connect(harness, 'weather');
+
+      await expect(
+        client.callTool({ name: 'slow', arguments: { city: 'Paris' } }),
+      ).resolves.toEqual({ content: [{ type: 'text', text: 'Paris false' }] });
+    });
+
+    it('answers a JSON-RPC error when the function throws one with a code', async () => {
+      await harness.services.tools.create('weather', {
+        name: 'limited',
+        response: {
+          type: 'function',
+          source: `() => {
+            throw Object.assign(new Error('Rate limited'), { code: -32000 });
+          }`,
+        },
+        published: true,
+      });
+      const { client } = await connect(harness, 'weather');
+
+      await expect(
+        client.callTool({ name: 'limited', arguments: {} }),
+      ).rejects.toMatchObject({
+        code: -32000,
+        message: expect.stringContaining('Rate limited'),
+      });
+    });
+
+    it('returns a tool execution error when the function throws', async () => {
+      await harness.services.tools.create('weather', {
+        name: 'buggy',
+        response: {
+          type: 'function',
+          source: '({ args }) => args.city.name',
+        },
+        published: true,
+      });
+      const { client } = await connect(harness, 'weather');
+
+      await expect(
+        client.callTool({ name: 'buggy', arguments: {} }),
+      ).resolves.toEqual({
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: expect.stringMatching(
+              /^MCP Decoy: the response function of this tool threw an error\.\nTypeError \(line 1\): /,
+            ),
+          },
+        ],
+      });
+    });
+
+    it('returns a static result', async () => {
+      const result = {
+        content: [{ type: 'text', text: '${not} a template' }],
+      };
+      await harness.services.tools.create('weather', {
+        name: 'fixed',
+        response: { type: 'static', result },
+        published: true,
+      });
+      const { client } = await connect(harness, 'weather');
+
+      await expect(
+        client.callTool({ name: 'fixed', arguments: { a: 1 } }),
+      ).resolves.toEqual(result);
+    });
+
+    it('echoes arguments with the default response', async () => {
       await harness.services.tools.create('weather', {
         name: 'echo',
         published: true,
