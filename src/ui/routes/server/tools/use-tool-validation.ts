@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   checkInputSchema,
-  checkResponseTemplate,
+  checkResponse,
   type FieldIssue,
+  type ResponseType,
 } from './tool-form';
 
 /**
@@ -16,20 +17,22 @@ export const VALIDATION_GRACE_MS = 400;
 export type ToolValidationParams = {
   /** Input schema text as typed. */
   inputSchema: string;
-  /** Response template text as typed. */
-  responseTemplate: string;
+  /** Kind of the response. */
+  responseType: ResponseType;
+  /** Response text as typed. */
+  response: string;
 };
 
-/** Live validation of the two JSON fields. */
+/** Live validation of the input schema and the response. */
 export type ToolValidation = {
   /** Why the input schema is invalid, if it is. */
   inputSchemaIssue: FieldIssue | undefined;
-  /** Why the response template is invalid, if it is. */
-  responseTemplateIssue: FieldIssue | undefined;
+  /** Why the response is invalid, if it is. */
+  responseIssue: FieldIssue | undefined;
 };
 
 /**
- * Validates the input schema and the response template while they are
+ * Validates the input schema and the response while they are
  * edited, not on save. The first edit is validated immediately; edits during
  * the next `VALIDATION_GRACE_MS` are not validated one by one, only the latest
  * text once the grace period ends.
@@ -38,13 +41,19 @@ export type ToolValidation = {
  */
 export function useToolValidation({
   inputSchema,
-  responseTemplate,
+  responseType,
+  response,
 }: ToolValidationParams): ToolValidation {
   const settledSchema = useThrottled(inputSchema);
-  const settledTemplate = useThrottled(responseTemplate);
+  // The kind travels with its text, so a text is never checked as another kind.
+  const typed = useMemo(
+    () => ({ type: responseType, text: response }),
+    [responseType, response],
+  );
+  const settledResponse = useThrottled(typed);
   return {
     inputSchemaIssue: checkInputSchema(settledSchema),
-    responseTemplateIssue: checkResponseTemplate(settledTemplate),
+    responseIssue: checkResponse(settledResponse.type, settledResponse.text),
   };
 }
 
@@ -53,7 +62,7 @@ export function useToolValidation({
  * change goes through at once, later ones are held and only the latest is
  * applied when the grace period ends.
  */
-const useThrottled = (value: string): string => {
+const useThrottled = <T>(value: T): T => {
   const [settled, setSettled] = useState(value);
   const settledAt = useRef(0);
 

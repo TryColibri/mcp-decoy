@@ -616,8 +616,11 @@ describe('uiApp', () => {
           method: 'PATCH',
           json: {
             description: 'Forecast',
-            responseTemplate: {
-              content: [{ type: 'text', text: '${args.city.name}' }],
+            response: {
+              type: 'template',
+              template: {
+                content: [{ type: 'text', text: '${args.city.name}' }],
+              },
             },
           },
         },
@@ -677,6 +680,42 @@ describe('uiApp', () => {
 
       expect(problem.errors).toEqual([
         expect.objectContaining({ path: 'inputSchema.type' }),
+      ]);
+    });
+
+    it('rejects a response function that does not compile', async () => {
+      const problem = await expectProblem(
+        await request('/api/v1/servers/weather/tools', {
+          method: 'POST',
+          json: {
+            name: 'x',
+            response: { type: 'function', source: 'async ({ args }) => {' },
+          },
+        }),
+        422,
+        'validation',
+      );
+
+      expect(problem.errors).toEqual([
+        {
+          path: 'response.source',
+          message: expect.stringContaining('SyntaxError'),
+        },
+      ]);
+    });
+
+    it('rejects an unknown response type', async () => {
+      const problem = await expectProblem(
+        await request('/api/v1/servers/weather/tools', {
+          method: 'POST',
+          json: { name: 'x', response: { type: 'script', source: '' } },
+        }),
+        422,
+        'validation',
+      );
+
+      expect(problem.errors).toEqual([
+        expect.objectContaining({ path: 'response.type' }),
       ]);
     });
 

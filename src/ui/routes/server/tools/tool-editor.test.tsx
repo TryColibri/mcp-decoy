@@ -26,7 +26,10 @@ const TOOL: Tool = {
   description: 'Forecast for a city',
   inputSchema: { type: 'object' },
   annotations: {},
-  responseTemplate: { content: [{ type: 'text', text: 'ok' }] },
+  response: {
+    type: 'static',
+    result: { content: [{ type: 'text', text: 'ok' }] },
+  },
   published: true,
   updatedAt: '2026-10-21T12:00:00.000Z',
 };
@@ -178,11 +181,90 @@ describe('ToolEditor', () => {
         title: 'Forecast',
         description: 'Forecast for a city',
         inputSchema: { type: 'object' },
-        responseTemplate: { content: [{ type: 'text', text: 'ok' }] },
+        response: {
+          type: 'static',
+          result: { content: [{ type: 'text', text: 'ok' }] },
+        },
         annotations: {},
         published: true,
       },
     );
+  });
+
+  describe('response type', () => {
+    it('saves a function response with the starter source', async () => {
+      mockFetch.mockResolvedValueOnce(Response.json(TOOL));
+      const { onSaved } = renderEditor();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole('radio', { name: 'Function' }));
+      expect(screen.getByLabelText('Response')).toHaveDisplayValue(
+        /^async \(\{ args, signal \}\) =>/,
+      );
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await vi.waitFor(() => {
+        expect(onSaved).toHaveBeenCalledOnce();
+      });
+      const [, init] = mockFetch.mock.calls[0] ?? [];
+      expect(
+        JSON.parse(typeof init?.body === 'string' ? init.body : ''),
+      ).toMatchObject({
+        response: {
+          type: 'function',
+          source: expect.stringContaining('JSON.stringify(args)'),
+        },
+      });
+    });
+
+    it('keeps the text of each type while switching', async () => {
+      renderEditor();
+      const user = userEvent.setup();
+      const save = screen.getByRole('button', { name: 'Save changes' });
+
+      await user.click(screen.getByRole('radio', { name: 'json-e template' }));
+      expect(save).toBeEnabled();
+      await user.click(screen.getByRole('radio', { name: 'Static' }));
+
+      expect(screen.getByLabelText('Response')).toHaveValue(
+        JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }, null, 2),
+      );
+      expect(save).toBeDisabled();
+    });
+
+    it('shows the server error about the response under the field', async () => {
+      mockFetch.mockResolvedValueOnce(
+        problem(422, {
+          type: 'https://mcp-decoy.dev/problems/validation',
+          title: 'Validation failed',
+          detail: 'Bad function',
+          errors: [
+            {
+              path: 'response.source',
+              message: "SyntaxError (line 1): Unexpected token '}'",
+            },
+          ],
+        }),
+      );
+      renderEditor({
+        ...TOOL,
+        response: { type: 'function', source: '() => ({ content: [] })' },
+      });
+      const user = userEvent.setup();
+
+      fireEvent.change(screen.getByLabelText('Response'), {
+        target: { value: '() => }' },
+      });
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'SyntaxError (line 1)',
+      );
+      expect(screen.getByLabelText('Response')).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      );
+    });
   });
 
   describe('Save changes', () => {
@@ -342,19 +424,35 @@ describe('ToolEditor', () => {
       );
     });
 
-    it('reports a template that is not JSON without calling the API', () => {
+    const TEMPLATE_TOOL: Tool = {
+      ...TOOL,
+      response: {
+        type: 'template',
+        template: { content: [{ type: 'text', text: 'ok' }] },
+      },
+    };
+
+    it('reports a static result that is not JSON without calling the API', () => {
       renderEditor();
 
-      edit('Response template', 'oops');
+      edit('Response', 'oops');
 
       expect(screen.getByRole('alert')).toHaveTextContent('Invalid JSON');
       expect(mockFetch).not.toHaveBeenCalled();
     });
 
-    it('reports a json-e template that is structurally wrong', () => {
-      renderEditor();
+    it('reports a template that is not JSON', () => {
+      renderEditor(TEMPLATE_TOOL);
 
-      edit('Response template', '{"$map":[1],"each":"x"}');
+      edit('Response', 'oops');
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Invalid JSON');
+    });
+
+    it('reports a json-e template that is structurally wrong', () => {
+      renderEditor(TEMPLATE_TOOL);
+
+      edit('Response', '{"$map":[1],"each":"x"}');
 
       expect(screen.getByRole('alert')).toHaveTextContent(
         '$map has undefined properties: each',
@@ -362,12 +460,20 @@ describe('ToolEditor', () => {
     });
 
     it('does not report a template that needs arguments', () => {
-      renderEditor();
+      renderEditor(TEMPLATE_TOOL);
 
-      edit(
-        'Response template',
-        '{"content":[{"type":"text","text":"${args.city}"}]}',
-      );
+      edit('Response', '{"content":[{"type":"text","text":"${args.city}"}]}');
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('does not check a function as JSON', () => {
+      renderEditor({
+        ...TOOL,
+        response: { type: 'function', source: '() => ({ content: [] })' },
+      });
+
+      edit('Response', 'async ({ args }) => ({ content: [] })');
 
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });

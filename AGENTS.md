@@ -21,7 +21,7 @@ decisions are settled.
 | OAuth AS        | `@hono/mcp` `mcpAuthRouter` + a Decoy `OAuthServerProvider`, mounted at the MCP listener's root, one per origin. SDK v1 (`@modelcontextprotocol/sdk`) is a dependency only for this |
 | Capabilities    | Every mock server advertises only `tools: { listChanged: true }`                                                                                                                    |
 | Persistence     | `servers.json` in the config directory (XDG: `~/.config/mcp-decoy`, `--config-dir`). Logs and OAuth state (DCR clients, codes, tokens) in memory only                               |
-| Tool responses  | Always a **json-e** template, wrapped in `src/server/templates/`                                                                                                                    |
+| Tool responses  | A static `CallToolResult`, a JavaScript function (run in-process with `node:vm`, no sandbox) or a **json-e** template, in `src/server/responses/`                                   |
 | API             | Public REST API under `/api/v1`, Zod schemas in `src/shared/api/` as the contract, `@hono/zod-validator`, RFC 9457 errors                                                           |
 | API client      | Hono's typed client (`hc`) in `src/shared/client/`                                                                                                                                  |
 | Live logs       | SSE (`streamSSE` from `hono/streaming`)                                                                                                                                             |
@@ -169,7 +169,7 @@ src/
     mcp-app.ts        # Hono app for /s/:server/mcp and the OAuth AS routes
     ui-app.ts         # Hono app: middleware, /api/v1, static + SPA fallback
     api/              # /api/v1 route modules per resource, problem+json
-    servers/ tools/ templates/ logs/ mcp/ config/ runtime/
+    servers/ tools/ responses/ logs/ mcp/ config/ runtime/
     skill/            # SKILL.md for coding agents + `mcp-decoy skill [install]`; bundled into dist/cli.js with ?raw
     exchange-log.ts   # Hono middleware: records every MCP-listener exchange from the wire (before cors)
     oauth/            # OAuthStore: DCR, consent, codes, tokens — no Hono

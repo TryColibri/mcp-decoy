@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 
-import { ConflictError, NotFoundError } from '@/server/errors';
+import { ConflictError, NotFoundError, ValidationError } from '@/server/errors';
 import { type MCPDecoyEvents, type EventBus } from '@/server/events';
 import { createServerRepository } from '@/server/servers';
-import { DEFAULT_PROTOCOL, type ServerConfig } from '@/shared/api';
+import {
+  DEFAULT_PROTOCOL,
+  type ServerConfig,
+  type ToolResponse,
+} from '@/shared/api';
 
 import { createToolsService, type ToolsService } from './service';
 
@@ -53,8 +57,9 @@ describe('ToolsService', () => {
         description: '',
         inputSchema: { type: 'object', properties: {} },
         annotations: {},
-        responseTemplate: {
-          content: [{ type: 'text', text: { $json: { $eval: 'args' } } }],
+        response: {
+          type: 'function',
+          source: expect.stringContaining('JSON.stringify(args)'),
         },
         published: false,
         updatedAt: NOW.toISOString(),
@@ -84,9 +89,83 @@ describe('ToolsService', () => {
         NotFoundError,
       );
     });
+
+    it('throws ValidationError for a static result that is not a CallToolResult', async () => {
+      const error = await service
+        .create('weather', {
+          name: 'echo',
+          response: { type: 'static', result: { content: 'nope' } },
+        })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error).toMatchObject({
+        errors: [
+          {
+            path: 'response.result.content',
+            message: expect.stringContaining('Not a valid CallToolResult'),
+          },
+        ],
+      });
+      expect(mockPersist).not.toHaveBeenCalled();
+    });
+
+    it('throws ValidationError for a function that does not compile', async () => {
+      const error = await service
+        .create('weather', {
+          name: 'echo',
+          response: {
+            type: 'function',
+            source: '({ args }) => {\n  return (\n}',
+          },
+        })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error).toMatchObject({
+        errors: [
+          {
+            path: 'response.source',
+            message: expect.stringMatching(/^SyntaxError \(line 3\): /),
+          },
+        ],
+      });
+    });
+
+    it('throws ValidationError for a source that is not a function', async () => {
+      await expect(
+        service.create('weather', {
+          name: 'echo',
+          response: { type: 'function', source: '42' },
+        }),
+      ).rejects.toThrow(/must be a function expression/);
+    });
   });
 
   describe('update', () => {
+    it('replaces the response', async () => {
+      await service.create('weather', { name: 'echo' });
+      const response: ToolResponse = {
+        type: 'static',
+        result: { content: [{ type: 'text', text: 'ok' }] },
+      };
+
+      const tool = await service.update('weather', 'echo', { response });
+
+      expect(tool.response).toEqual(response);
+    });
+
+    it('throws ValidationError for an invalid response and keeps the tool', async () => {
+      const created = await service.create('weather', { name: 'echo' });
+
+      await expect(
+        service.update('weather', 'echo', {
+          response: { type: 'function', source: 'nope(' },
+        }),
+      ).rejects.toThrow(ValidationError);
+      expect(service.get('weather', 'echo')).toEqual(created);
+    });
+
     it('publishes a draft and notifies clients', async () => {
       await service.create('weather', { name: 'echo' });
 

@@ -3,8 +3,12 @@ import { editor } from 'monaco-editor/editor/editor.api';
 // oxlint-disable-next-line import/default -- Vite's `?worker` suffix
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import 'monaco-editor/features/register.all';
+import 'monaco-editor/languages/definitions/javascript/register';
+import 'monaco-editor/languages/features/typescript/register';
 // oxlint-disable-next-line import/default -- Vite's `?worker` suffix
 import JSONWorker from 'monaco-editor/language/json/json.worker?worker';
+// oxlint-disable-next-line import/default -- Vite's `?worker` suffix
+import TypeScriptWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { jsonDefaults } from 'monaco-editor/languages/features/json/register';
 
 import {
@@ -15,6 +19,9 @@ import {
 
 /** Models of this mode have a URI starting with `inmemory://decoy/json-schema/`. */
 export const JSON_SCHEMA_URI_GLOB = 'json-schema/*';
+
+/** Models of this mode have a URI starting with `inmemory://decoy/call-tool-result/`. */
+const CALL_TOOL_RESULT_URI_GLOB = 'call-tool-result/*';
 
 /** Font of the editors, measured by Monaco once it has loaded. */
 const FONT = '12.5px "Geist Mono"';
@@ -36,7 +43,8 @@ let done = false;
 /**
  * Prepares Monaco on first call: bundled workers (nothing is fetched from a
  * CDN), the JSON language service, the json-e completions, and the font
- * measurements. Later calls do nothing.
+ * measurements. JavaScript gets its syntax errors from the TypeScript worker.
+ * Later calls do nothing.
  */
 export function setupMonaco(): void {
   if (done) {
@@ -45,8 +53,17 @@ export function setupMonaco(): void {
   done = true;
 
   self.MonacoEnvironment = {
-    getWorker: (_id, label) =>
-      label === 'json' ? new JSONWorker() : new EditorWorker(),
+    getWorker: (_id, label) => {
+      switch (label) {
+        case 'json':
+          return new JSONWorker();
+        case 'typescript':
+        case 'javascript':
+          return new TypeScriptWorker();
+        default:
+          return new EditorWorker();
+      }
+    },
   };
 
   jsonDefaults.setDiagnosticsOptions({
@@ -60,7 +77,7 @@ export function setupMonaco(): void {
     schemas: [
       {
         uri: 'decoy://schemas/call-tool-result.json',
-        fileMatch: [JSON_E_URI_GLOB],
+        fileMatch: [JSON_E_URI_GLOB, CALL_TOOL_RESULT_URI_GLOB],
         schema: CALL_TOOL_RESULT_SCHEMA,
       },
       ...META_SCHEMA_URIS.map((uri) => ({

@@ -59,6 +59,63 @@ export const toolAnnotationsSchema: z.ZodType<ToolAnnotations> = z.strictObject(
   },
 );
 
+/**
+ * What a tool returns on `tools/call`, one of three kinds:
+ *
+ * - `static`: the same `CallToolResult` on every call.
+ * - `function`: JavaScript source of a function, called on every call with
+ *   `{ args, signal }`. It returns a `CallToolResult`, or a promise of one.
+ * - `template`: a json-e template rendered with `args` to a `CallToolResult`.
+ */
+export type ToolResponse =
+  | {
+      /** Returns `result` on every call. */
+      type: 'static';
+      /** The `CallToolResult` to return. */
+      result: unknown;
+    }
+  | {
+      /** Calls the function in `source` on every call. */
+      type: 'function';
+      /** JavaScript function expression, such as `async ({ args }) => ({ content: [] })`. */
+      source: string;
+    }
+  | {
+      /** Renders `template` with json-e on every call. */
+      type: 'template';
+      /** json-e template; the rendered result must be a valid `CallToolResult`. */
+      template: unknown;
+    };
+
+export const toolResponseSchema: z.ZodType<ToolResponse> = z
+  .discriminatedUnion('type', [
+    z.strictObject({
+      type: z.literal('static').describe('Returns `result` on every call.'),
+      result: z.json().describe('The `CallToolResult` to return.'),
+    }),
+    z.strictObject({
+      type: z
+        .literal('function')
+        .describe('Calls the function in `source` on every call.'),
+      source: z
+        .string()
+        .describe(
+          'JavaScript function expression, such as `async ({ args }) => ({ content: [] })`.',
+        ),
+    }),
+    z.strictObject({
+      type: z
+        .literal('template')
+        .describe('Renders `template` with json-e on every call.'),
+      template: z
+        .json()
+        .describe(
+          'json-e template; the rendered result must be a valid `CallToolResult`.',
+        ),
+    }),
+  ])
+  .describe('What the tool returns on `tools/call`.');
+
 /** A persisted tool definition. Only published tools are visible to clients. */
 export type ToolConfig = {
   /** MCP tool name, unique per server. */
@@ -71,8 +128,8 @@ export type ToolConfig = {
   inputSchema: InputSchema;
   /** Behavior hints shown to clients. */
   annotations: ToolAnnotations;
-  /** json-e template; the rendered result must be a valid `CallToolResult`. */
-  responseTemplate: unknown;
+  /** What the tool returns on `tools/call`. */
+  response: ToolResponse;
   /** Whether clients can see and call the tool. */
   published: boolean;
   /** Last modification time, ISO 8601. */
@@ -87,11 +144,7 @@ export const toolConfigSchema: z.ZodType<ToolConfig> = z.strictObject({
   annotations: toolAnnotationsSchema.describe(
     'Behavior hints shown to clients.',
   ),
-  responseTemplate: z
-    .json()
-    .describe(
-      'json-e template; the rendered result must be a valid `CallToolResult`.',
-    ),
+  response: toolResponseSchema,
   published: z.boolean().describe('Whether clients can see and call the tool.'),
   updatedAt: z.iso.datetime().describe('Last modification time, ISO 8601.'),
 });
@@ -125,8 +178,8 @@ export type CreateToolRequest = {
   inputSchema?: InputSchema;
   /** Behavior hints shown to clients. Default: none. */
   annotations?: ToolAnnotations;
-  /** json-e template. Default: echoes the arguments back as JSON text. */
-  responseTemplate?: unknown;
+  /** What the tool returns. Default: a function that echoes the arguments back as JSON text. */
+  response?: ToolResponse;
   /** Whether clients can see and call the tool. Default: `false`. */
   published?: boolean;
 };
@@ -147,11 +200,10 @@ export const createToolRequestSchema: z.ZodType<CreateToolRequest> =
     annotations: toolAnnotationsSchema
       .optional()
       .describe('Behavior hints shown to clients. Default: none.'),
-    responseTemplate: z
-      .json()
+    response: toolResponseSchema
       .optional()
       .describe(
-        'json-e template. Default: echoes the arguments back as JSON text.',
+        'What the tool returns. Default: a function that echoes the arguments back as JSON text.',
       ),
     published: z
       .boolean()
@@ -171,8 +223,8 @@ export type UpdateToolRequest = {
   inputSchema?: InputSchema;
   /** Behavior hints shown to clients. Replaces the whole object. */
   annotations?: ToolAnnotations;
-  /** json-e template. */
-  responseTemplate?: unknown;
+  /** What the tool returns. Replaces the whole object. */
+  response?: ToolResponse;
   /** Publish (`true`) or unpublish (`false`) the tool. */
   published?: boolean;
 };
@@ -196,7 +248,9 @@ export const updateToolRequestSchema: z.ZodType<UpdateToolRequest> =
     annotations: toolAnnotationsSchema
       .optional()
       .describe('Behavior hints shown to clients. Replaces the whole object.'),
-    responseTemplate: z.json().optional().describe('json-e template.'),
+    response: toolResponseSchema
+      .optional()
+      .describe('What the tool returns. Replaces the whole object.'),
     published: z
       .boolean()
       .optional()

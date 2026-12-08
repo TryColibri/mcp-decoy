@@ -23,7 +23,10 @@ const SERVER: ServerConfig = {
       description: 'Echo',
       inputSchema: { type: 'object' },
       annotations: { readOnlyHint: true },
-      responseTemplate: { content: [{ type: 'text', text: 'ok' }] },
+      response: {
+        type: 'static',
+        result: { content: [{ type: 'text', text: 'ok' }] },
+      },
       published: true,
       updatedAt: '2026-10-21T12:00:00.000Z',
     },
@@ -53,7 +56,7 @@ describe('servers file', () => {
     it('fails with readable issues when the file is invalid', async () => {
       await writeFile(
         path,
-        JSON.stringify({ version: 1, servers: [{ name: 'Bad Name' }] }),
+        JSON.stringify({ version: 2, servers: [{ name: 'Bad Name' }] }),
       );
 
       const error = await loadServersFile(path).catch(
@@ -66,6 +69,27 @@ describe('servers file', () => {
         issues: expect.arrayContaining([
           expect.stringMatching(/^servers\.0\.name: /),
         ]),
+      });
+    });
+
+    it('upgrades the json-e templates of a version 1 file', async () => {
+      const { response: _, ...tool } = SERVER.tools[0];
+      const template = { content: [{ type: 'text', text: '${args.city}' }] };
+      await writeFile(
+        path,
+        JSON.stringify({
+          version: 1,
+          servers: [
+            { ...SERVER, tools: [{ ...tool, responseTemplate: template }] },
+          ],
+        }),
+      );
+
+      const [server] = await loadServersFile(path);
+
+      expect(server.tools[0]).toEqual({
+        ...tool,
+        response: { type: 'template', template },
       });
     });
 
@@ -82,7 +106,7 @@ describe('servers file', () => {
       await writeFile(
         path,
         JSON.stringify({
-          version: 1,
+          version: 2,
           servers: [
             {
               ...withoutAuth,
@@ -112,7 +136,7 @@ describe('servers file', () => {
       const { protocol: _, ...withoutProtocol } = SERVER;
       await writeFile(
         path,
-        JSON.stringify({ version: 1, servers: [withoutProtocol] }),
+        JSON.stringify({ version: 2, servers: [withoutProtocol] }),
       );
 
       const [server] = await loadServersFile(path);
@@ -127,7 +151,7 @@ describe('servers file', () => {
       await writeFile(
         path,
         JSON.stringify({
-          version: 1,
+          version: 2,
           servers: [{ ...SERVER, protocol: { eras: 'modern' } }],
         }),
       );
@@ -146,7 +170,7 @@ describe('servers file', () => {
         await writeFile(
           path,
           JSON.stringify({
-            version: 1,
+            version: 2,
             servers: [
               {
                 ...SERVER,
@@ -165,7 +189,7 @@ describe('servers file', () => {
     it('rejects duplicate server names', async () => {
       await writeFile(
         path,
-        JSON.stringify({ version: 1, servers: [SERVER, SERVER] }),
+        JSON.stringify({ version: 2, servers: [SERVER, SERVER] }),
       );
 
       await expect(loadServersFile(path)).rejects.toThrow(/Duplicate/);
@@ -211,7 +235,7 @@ describe('servers file', () => {
 
       await expect(loadServersFile(path)).resolves.toEqual([SERVER]);
       expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({
-        version: 1,
+        version: 2,
       });
     });
 

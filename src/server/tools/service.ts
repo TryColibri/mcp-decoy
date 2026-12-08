@@ -1,12 +1,13 @@
-import { ConflictError, NotFoundError } from '@/server/errors';
+import { ConflictError, NotFoundError, ValidationError } from '@/server/errors';
 import { type MCPDecoyEvents, type EventBus } from '@/server/events';
+import { checkResponse, DEFAULT_RESPONSE } from '@/server/responses';
 import { type ServerRepository } from '@/server/servers';
-import { DEFAULT_RESPONSE_TEMPLATE } from '@/server/templates';
 import {
   type CreateToolRequest,
   type ServerConfig,
   type Tool,
   type ToolConfig,
+  type ToolResponse,
   type UpdateToolRequest,
 } from '@/shared/api';
 
@@ -45,6 +46,7 @@ export type ToolsService = {
    * `published` is `true`.
    * @throws {NotFoundError} When the server doesn't exist.
    * @throws {ConflictError} When the name is taken.
+   * @throws {ValidationError} When the response can't work, see `checkResponse`.
    */
   create(server: string, input: CreateToolRequest): Promise<Tool>;
   /**
@@ -52,6 +54,7 @@ export type ToolsService = {
    * `published`.
    * @throws {NotFoundError} When the server or tool doesn't exist.
    * @throws {ConflictError} When renaming onto an existing tool.
+   * @throws {ValidationError} When the response can't work, see `checkResponse`.
    */
   update(server: string, name: string, patch: UpdateToolRequest): Promise<Tool>;
   /**
@@ -115,6 +118,7 @@ export function createToolsService({
       repository.find(server)?.tools.filter((tool) => tool.published) ?? [],
 
     async create(server, input) {
+      assertValidResponse(input.response);
       const created = await repository.update((servers) => {
         const config = findServer(servers, server);
         if (config.tools.some((tool) => tool.name === input.name)) {
@@ -130,10 +134,7 @@ export function createToolsService({
           description: input.description ?? '',
           inputSchema: input.inputSchema ?? DEFAULT_INPUT_SCHEMA,
           annotations: input.annotations ?? {},
-          responseTemplate:
-            input.responseTemplate === undefined
-              ? DEFAULT_RESPONSE_TEMPLATE
-              : input.responseTemplate,
+          response: input.response ?? DEFAULT_RESPONSE,
           published: input.published ?? false,
           updatedAt: now().toISOString(),
         };
@@ -147,6 +148,7 @@ export function createToolsService({
     },
 
     async update(server, name, patch) {
+      assertValidResponse(patch.response);
       const [before, after] = await repository.update((servers) => {
         const config = findServer(servers, server);
         const existing = findTool(config, name);
@@ -170,10 +172,7 @@ export function createToolsService({
           description: patch.description ?? existing.description,
           inputSchema: patch.inputSchema ?? existing.inputSchema,
           annotations: patch.annotations ?? existing.annotations,
-          responseTemplate:
-            patch.responseTemplate === undefined
-              ? existing.responseTemplate
-              : patch.responseTemplate,
+          response: patch.response ?? existing.response,
           published: patch.published ?? existing.published,
           updatedAt: now().toISOString(),
         };
@@ -207,3 +206,10 @@ export function createToolsService({
     },
   };
 }
+
+const assertValidResponse = (response: ToolResponse | undefined) => {
+  const errors = response === undefined ? [] : checkResponse(response);
+  if (errors.length > 0) {
+    throw new ValidationError(errors);
+  }
+};

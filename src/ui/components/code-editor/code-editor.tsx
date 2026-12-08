@@ -8,10 +8,18 @@ import { twMerge } from 'tailwind-merge';
  * - `json-schema`: a JSON Schema; suggests its keywords.
  * - `json-e`: a json-e template of a `CallToolResult`; colors the operators
  *   and `${…}`, suggests operators and result fields.
+ * - `call-tool-result`: a `CallToolResult` as JSON; suggests its fields.
+ * - `javascript`: JavaScript, with syntax errors underlined.
  * - `json`: plain JSON.
  * - `text`: anything else, uncolored.
  */
-export type CodeEditorMode = 'json-schema' | 'json-e' | 'json' | 'text';
+export type CodeEditorMode =
+  | 'json-schema'
+  | 'json-e'
+  | 'call-tool-result'
+  | 'javascript'
+  | 'json'
+  | 'text';
 
 /** A semantic error to underline in the text. */
 export type CodeEditorIssue = {

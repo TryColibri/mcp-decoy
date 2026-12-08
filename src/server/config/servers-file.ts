@@ -9,14 +9,14 @@ import { writeFileAtomic } from './atomic-write';
 /** Contents of `servers.json`. */
 export type ServersFile = {
   /** File format version. */
-  version: 1;
+  version: 2;
   /** Every persisted server. */
   servers: ServerConfig[];
 };
 
 const serversFileSchema: z.ZodType<ServersFile> = z
   .strictObject({
-    version: z.literal(1).describe('File format version.'),
+    version: z.literal(2).describe('File format version.'),
     servers: z.array(serverConfigSchema).describe('Every persisted server.'),
   })
   .superRefine((file, ctx) => {
@@ -32,6 +32,44 @@ const serversFileSchema: z.ZodType<ServersFile> = z
       seen.add(server.name);
     });
   });
+
+/**
+ * Version 1 kept a tool's json-e template in `responseTemplate`. Version 2
+ * keeps `response`, of which a json-e template is one type.
+ */
+const versionOneFileSchema = z
+  .looseObject({
+    version: z.literal(1),
+    servers: z.array(
+      z.looseObject({
+        tools: z
+          .array(z.looseObject({ responseTemplate: z.json().optional() }))
+          .optional(),
+      }),
+    ),
+  })
+  .transform(({ servers, ...file }) => ({
+    ...file,
+    version: 2,
+    servers: servers.map(({ tools, ...server }) => ({
+      ...server,
+      ...(tools === undefined ? {} : { tools: tools.map(upgradeTool) }),
+    })),
+  }));
+
+const upgradeTool = ({ responseTemplate, ...tool }: Record<string, unknown>) =>
+  responseTemplate === undefined
+    ? tool
+    : { ...tool, response: { type: 'template', template: responseTemplate } };
+
+/**
+ * Upgrades a version 1 file to version 2. Anything else is returned as is,
+ * for the version 2 schema to accept or reject.
+ */
+const upgrade = (json: unknown): unknown => {
+  const versionOne = versionOneFileSchema.safeParse(json);
+  return versionOne.success ? versionOne.data : json;
+};
 
 /** `servers.json` exists but can't be used. Carries readable issues. */
 export class InvalidConfigFileError extends Error {
@@ -76,7 +114,7 @@ async function readServersFile(
     ]);
   }
 
-  const result = serversFileSchema.safeParse(json);
+  const result = serversFileSchema.safeParse(upgrade(json));
   if (!result.success) {
     throw new InvalidConfigFileError(
       path,
@@ -137,7 +175,7 @@ export function createServersFileWriter(path: string): ServersFileWriter {
 
   return (servers) => {
     const contents = `${JSON.stringify(
-      serversFileSchema.parse({ version: 1, servers }),
+      serversFileSchema.parse({ version: 2, servers }),
       null,
       2,
     )}\n`;
